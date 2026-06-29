@@ -1,0 +1,58 @@
+# AgentCalendarBox Dependencies
+
+# Web Framework
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+pydantic==2.5.0
+pydantic-settings==2.1.0
+
+# Database
+sqlalchemy==2.0.25
+asyncpg==0.29.0
+alembic==1.13.1
+redis==5.0.1
+
+# CLI
+click==8.1.7
+rich==13.7.0
+pyyaml==6.0.1
+
+# Integrations
+slack-sdk==3.26.0
+python-teams-webhook-client==0.5.0
+msgraph-sdk==1.0.0
+
+google-auth-oauthlib==1.2.0
+google-auth-httplib2==0.2.0
+google-api-python-client==2.115.0
+
+# Email
+aiohttp==3.9.1
+aiosmtplib==3.0.1
+
+# Scheduling
+APScheduler==3.10.4
+croniter==2.0.1
+
+# Monitoring & Observability
+opentelemetry-api==1.22.0
+opentelemetry-sdk==1.22.0
+opentelemetry-instrumentation-fastapi==0.43b0
+structlog==24.1.0
+
+# Security
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.1.2
+
+# Utilities
+python-dateutil==2.8.2
+pytz==2024.1
+httpx==0.26.0
+python-multipart==0.0.6
+
+# Testing
+pytest==7.4.4
+pytest-asyncio==0.23.3
+pytest-cov==4.1.0
+httpx==0.26.0

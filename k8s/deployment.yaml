@@ -1,0 +1,297 @@
+# AgentCalendarBox Kubernetes manifests
+
+# Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agentcalendar
+  labels:
+    app: agentcalendar
+
+---
+# ConfigMap for application configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentcalendar-config
+  namespace: agentcalendar
+data:
+  HOST: "0.0.0.0"
+  PORT: "8000"
+  TIMEZONE_DEFAULT: "UTC"
+  DEBUG: "false"
+  CONFLICT_DETECTION_ENABLED: "true"
+  DEFAULT_EVENT_DURATION: "60"
+  MAX_EVENT_DURATION: "1440"
+
+---
+# Secret for database credentials
+apiVersion: v1
+kind: Secret
+metadata:
+  name: agentcalendar-secrets
+  namespace: agentcalendar
+type: Opaque
+stringData:
+  DATABASE_URL: "postgresql+asyncpg://postgres:changeme@postgres:5432/agentcalendar"
+  REDIS_URL: "redis://redis:6379/0"
+  SECRET_KEY: "change-me-in-production-min-32-chars-long-key"
+
+---
+# PersistentVolumeClaim for PostgreSQL
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: agentcalendar
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+
+---
+# PostgreSQL Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: agentcalendar
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          env:
+            - name: POSTGRES_USER
+              value: "postgres"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: agentcalendar-secrets
+                  key: DATABASE_URL
+            - name: POSTGRES_DB
+              value: "agentcalendar"
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+      volumes:
+        - name: postgres-data
+          persistentVolumeClaim:
+            claimName: postgres-data
+
+---
+# PostgreSQL Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: agentcalendar
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+
+---
+# Redis Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: agentcalendar
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports:
+            - containerPort: 6379
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
+
+---
+# Redis Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: agentcalendar
+spec:
+  selector:
+    app: redis
+  ports:
+    - port: 6379
+      targetPort: 6379
+
+---
+# AgentCalendar API Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentcalendar-api
+  namespace: agentcalendar
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: agentcalendar-api
+  template:
+    metadata:
+      labels:
+        app: agentcalendar-api
+    spec:
+      containers:
+        - name: api
+          image: agentcalendar/api:latest
+          ports:
+            - containerPort: 8000
+              name: http
+          envFrom:
+            - configMapRef:
+                name: agentcalendar-config
+            - secretRef:
+                name: agentcalendar-secrets
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: agentcalendar-secrets
+                  key: DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: agentcalendar-secrets
+                  key: REDIS_URL
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+
+---
+# AgentCalendar API Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: agentcalendar-api
+  namespace: agentcalendar
+spec:
+  type: LoadBalancer
+  selector:
+    app: agentcalendar-api
+  ports:
+    - port: 80
+      targetPort: 8000
+
+---
+# HorizontalPodAutoscaler for API
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: agentcalendar-api-hpa
+  namespace: agentcalendar
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: agentcalendar-api
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+---
+# Worker Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentcalendar-worker
+  namespace: agentcalendar
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: agentcalendar-worker
+  template:
+    metadata:
+      labels:
+        app: agentcalendar-worker
+    spec:
+      containers:
+        - name: worker
+          image: agentcalendar/worker:latest
+          envFrom:
+            - configMapRef:
+                name: agentcalendar-config
+            - secretRef:
+                name: agentcalendar-secrets
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
